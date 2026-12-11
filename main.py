@@ -41,51 +41,72 @@ LINE = (
     "I'll be back tomorrow."
 )
 
+OUTPUT_PATH = "/output/entry.txt"
+
+# Gate from the kit's RULES.txt: UTF-8 text of 1-199 characters,
+# not only whitespace, a single line.
 MIN_CHARS = 1
 MAX_CHARS = 199
 
 # The line's load-bearing details: the Yelp rating, the counted
 # question, the cheese theft, and the reviewer's verdict.
-EXPECTED_RATING = "4 stars"
-EXPECTED_COUNT = "47 times a day"
-EXPECTED_CHEESE = "eats my cheese"
-EXPECTED_VERDICT = "I'll be back tomorrow"
+REQUIRED_TOKENS = (
+    "4 stars",
+    "47 times a day",
+    "eats my cheese",
+    "I'll be back tomorrow",
+)
 
 
-def check_gate(text: str) -> None:
-    """Validate the entry against the competition gate (1-199 chars)."""
+def validate_entry(text: str) -> list[str]:
+    """Collect every gate/content failure for ``text``; [] means valid.
+
+    One pass, all problems reported at once, so a bad line fails
+    loudly with the full reason instead of one complaint at a time.
+    """
+    problems: list[str] = []
+
     if not (MIN_CHARS <= len(text) <= MAX_CHARS):
-        raise ValueError(
-            f"entry must be {MIN_CHARS}-{MAX_CHARS} chars, got {len(text)}"
+        problems.append(
+            f"length {len(text)} outside {MIN_CHARS}-{MAX_CHARS} chars"
         )
     if not text.strip():
-        raise ValueError("entry must not be only whitespace")
+        problems.append("entry is only whitespace")
     if text != text.strip():
-        raise ValueError("entry must not start or end with whitespace")
-    if "\n" in text:
-        raise ValueError("entry must be a single line")
-
-
-def check_line_content(text: str) -> None:
-    """Reviser check: the review must carry the exact line, not any line.
-
-    Guards against a silent edit drifting the rating, the counted
-    question, the cheese theft, or the verdict that closes the review.
-    """
-    for token in (EXPECTED_RATING, EXPECTED_COUNT, EXPECTED_CHEESE,
-                  EXPECTED_VERDICT):
-        if token not in text:
-            raise ValueError(f"entry is missing required token {token!r}")
+        problems.append("entry starts or ends with whitespace")
+    if "\n" in text or "\r" in text:
+        problems.append("entry is not a single line")
     if "  " in text:
-        raise ValueError("entry must not contain a double space")
+        problems.append("entry contains a double space")
+    for token in REQUIRED_TOKENS:
+        if token not in text:
+            problems.append(f"entry is missing required token {token!r}")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        problems.append(f"entry is not encodable as UTF-8: {exc}")
+
+    return problems
+
+
+def write_entry(text: str) -> None:
+    """Write ``text`` to the output path, then read it back and confirm
+    the round trip is byte-identical: what the grader reads must be
+    exactly what was validated, not a near copy of it."""
+    os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
+    with open(OUTPUT_PATH, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    with open(OUTPUT_PATH, "r", encoding="utf-8", newline="") as f:
+        written = f.read()
+    if written != text:
+        raise SystemExit("round-trip mismatch: written file differs")
 
 
 def main() -> int:
-    check_gate(LINE)
-    check_line_content(LINE)
-    os.makedirs("/output", exist_ok=True)
-    with open("/output/entry.txt", "w", encoding="utf-8") as f:
-        f.write(LINE)
+    problems = validate_entry(LINE)
+    if problems:
+        raise SystemExit("invalid entry: " + "; ".join(problems))
+    write_entry(LINE)
     return 0
 
 
